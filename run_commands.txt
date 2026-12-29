@@ -1,0 +1,105 @@
+=============================================================================
+ RED OBJECT TRACKER - commands to run the ROS 2 nodes
+ Raspberry Pi 5 + Pi camera + PCA9685 + 2 servos
+=============================================================================
+
+ Wiring
+   PCA9685: SDA -> pin 3, SCL -> pin 5, VCC -> 3.3V, GND -> GND
+            V+ / GND green terminal -> external 5-6 V for the servos
+   Header 0 = vertical servo   (tilt, 30..150 deg)
+   Header 1 = horizontal servo (pan,   0..180 deg)
+
+ Data flow
+   camera_node -> /camera/image_raw -> object_detector_node -> /red_object/position
+                                                                   |            |
+                                                horizontal_servo_node   vertical_servo_node
+                                                       /servo/pan           /servo/tilt
+                                                              \             /
+                                                            servo_driver_node -> PCA9685
+
+
+-----------------------------------------------------------------------------
+ STEP 0: Hardware tests (no ROS)              folder: ~/ros_ws/src
+-----------------------------------------------------------------------------
+cd ~/ros_ws/src
+python3 i2c_scan.py          # must show 40 (the PCA9685 board)
+python3 servo_test_0.py      # vertical servo   (header 0)
+python3 servo_test_1.py      # horizontal servo (header 1)
+python3 camera_test.py       # live camera picture, q = quit
+
+
+-----------------------------------------------------------------------------
+ STEP 1: Build (after every code change)
+-----------------------------------------------------------------------------
+cd ~/ros_ws
+colcon build --packages-select obj_tracker_vision obj_tracker_control
+source install/setup.bash
+
+
+-----------------------------------------------------------------------------
+ STEP 2: Run the nodes - ONE terminal for each node, in this order
+         In EVERY new terminal first:   source ~/ros_ws/install/setup.bash
+-----------------------------------------------------------------------------
+
+# Terminal 1 - camera
+ros2 run obj_tracker_vision camera_node
+
+# Terminal 2 - find the red object
+ros2 run obj_tracker_vision object_detector_node
+
+# Terminal 3 - see the picture with the box (optional)
+ros2 run obj_tracker_vision display_node
+
+# Terminal 4 - servo driver (talks to the PCA9685)
+ros2 run obj_tracker_control servo_driver_node
+
+# Terminal 5 - horizontal servo (left / right)
+ros2 run obj_tracker_control horizontal_servo_node
+
+# Terminal 6 - vertical servo (up / down)
+ros2 run obj_tracker_control vertical_servo_node
+
+ Each node prints which other nodes it needs.
+ A WARN line "Nobody publishes ... Run: ..." tells you which node is missing.
+
+
+-----------------------------------------------------------------------------
+ STEP 3: Check that everything is connected
+-----------------------------------------------------------------------------
+ros2 node list                         # should show all 6 nodes
+ros2 topic list
+ros2 topic info /servo/pan             # Publisher count: 1  Subscription count: 1
+ros2 topic info /servo/tilt
+ros2 topic echo /red_object/position   # x, y of the red object (Ctrl+C to stop)
+ros2 topic echo /servo/pan
+ros2 topic hz /camera/image_raw        # pictures per second
+rqt_graph                              # picture of all nodes and topics
+
+
+-----------------------------------------------------------------------------
+ STEP 4: Test the servos WITHOUT the camera
+         (only servo_driver_node must run)
+-----------------------------------------------------------------------------
+ros2 topic pub --once /servo/pan  std_msgs/msg/Float32 "{data: 45.0}"
+ros2 topic pub --once /servo/pan  std_msgs/msg/Float32 "{data: 90.0}"
+ros2 topic pub --once /servo/tilt std_msgs/msg/Float32 "{data: 60.0}"
+ros2 topic pub --once /servo/tilt std_msgs/msg/Float32 "{data: 90.0}"
+
+ Fake red object (servo_driver + horizontal + vertical nodes must run):
+ros2 topic pub -r 10 /red_object/position geometry_msgs/msg/Point "{x: 600.0, y: 240.0, z: 2000.0}"
+
+
+-----------------------------------------------------------------------------
+ STEP 5: Stop
+-----------------------------------------------------------------------------
+ Press Ctrl+C in every terminal.  (Do NOT use Ctrl+Z - it keeps the camera busy.)
+ servo_driver_node switches the servos off when it stops.
+
+
+-----------------------------------------------------------------------------
+ Tuning (top of the file, then build again - STEP 1)
+-----------------------------------------------------------------------------
+ obj_tracker_control/horizontal_servo_node.py  and  vertical_servo_node.py
+   DIRECTION  = 1 or -1   camera moves AWAY from the object? change the sign
+   KP         = 0.01      too slow -> 0.02,  shaking -> 0.005
+   DEAD_ZONE  = 20        pixels around the middle where the servo does not move
